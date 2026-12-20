@@ -31,6 +31,16 @@ def pick_price(last, current, prev):
     return ""
 
 
+def format_price_comma(val) -> str:
+    if val is None or val == "":
+        return ""
+    if isinstance(val, (int, float)):
+        s = f"{val:.10f}".rstrip("0").rstrip(".")
+    else:
+        s = str(val).strip()
+    return s.replace(".", ",")
+
+
 def main():
     rows_map = {}
 
@@ -59,8 +69,9 @@ def main():
                 r[idx_cur],
                 prev_by_sec.get(secid),
             )
-            if price != "":
-                rows_map[secid] = (secid, board, price)
+            price_str = format_price_comma(price)
+            if price_str != "":
+                rows_map[secid] = (secid, board, price_str)
 
     out_abs = os.path.abspath(OUT_PATH)
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
