@@ -2,6 +2,7 @@
 import csv
 import json
 import os
+import ssl
 import tempfile
 import urllib.request
 
@@ -15,16 +16,20 @@ SOURCES = [
 # Оставьте нужные тикеры или очистите set(), чтобы выгружать все бумаги режимов
 WATCHLIST = {"SNGS", "SNGSP", "SBER", "LKOH", "GAZP"}
 
+
 def fetch_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    ctx = ssl._create_unverified_context()
+    with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
 
 def pick_price(last, current, prev):
     for val in (last, current, prev):
         if val is not None and val != "":
             return val
     return ""
+
 
 def main():
     rows_map = {}
@@ -70,6 +75,7 @@ def main():
     finally:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
+
 
 if __name__ == "__main__":
     main()
