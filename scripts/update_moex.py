@@ -6,6 +6,7 @@ import ssl
 import tempfile
 import time
 import urllib.request
+from datetime import datetime, timezone
 
 OUT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moex.csv")
 
@@ -130,15 +131,18 @@ def main():
     if missing:
         print(f"[INFO] Missing tickers: {', '.join(missing)}")
 
+    updated_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
     out_abs = os.path.abspath(OUT_PATH)
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(prefix="moex_", suffix=".csv", dir=os.path.dirname(out_abs))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
-            writer.writerow(["SECID", "BOARD", "PRICE"])
+            writer.writerow(["SECID", "BOARD", "PRICE", "UPDATED_UTC"])
             for secid in sorted(rows_map.keys()):
-                writer.writerow(rows_map[secid])
+                secid, board, price_str = rows_map[secid]
+                writer.writerow([secid, board, price_str, updated_utc])
         os.replace(tmp_path, out_abs)
     finally:
         if os.path.exists(tmp_path):
