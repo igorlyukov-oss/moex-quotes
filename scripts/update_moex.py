@@ -4,28 +4,51 @@ import json
 import os
 import ssl
 import tempfile
+import time
 import urllib.request
 
 OUT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moex.csv")
 
-SOURCES = [
+WATCHLIST = {
+    "IMOEX",
+    "EQMX", "UGLD", "SELG", "SNGSP", "AKGD", "GOLD", "PLZL",
+    "MAGN", "NLMK", "CHMF", "MTLRP", "RASP", "GMKN", "RUAL",
+    "ENPG", "SGZH", "PHOR", "AKRN", "RAGR", "GCHE", "AQUA",
+    "ALRS", "SNGS", "SBMM", "LQDT",
+}
+
+BOARD_SOURCES = [
     ("TQBR", "https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities.json?iss.meta=off&iss.only=marketdata,securities&marketdata.columns=SECID,LAST,LCURRENTPRICE&securities.columns=SECID,PREVPRICE"),
     ("TQTF", "https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQTF/securities.json?iss.meta=off&iss.only=marketdata,securities&marketdata.columns=SECID,LAST,LCURRENTPRICE&securities.columns=SECID,PREVPRICE"),
+    ("TQFD", "https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQFD/securities.json?iss.meta=off&iss.only=marketdata,securities&marketdata.columns=SECID,LAST,LCURRENTPRICE&securities.columns=SECID,PREVPRICE"),
 ]
 
-# Оставьте нужные тикеры или очистите set(), чтобы выгружать все бумаги режимов
-WATCHLIST = {"SNGS", "SNGSP", "SBER", "LKOH", "GAZP"}
+INDEX_SOURCES = [
+    ("SNDX", "https://iss.moex.com/iss/engines/stock/zcyc.json"),  # запасной не нужен, ниже основной индекс
+]
+
+INDEX_ENDPOINTS = [
+    ("SNDX", "https://iss.moex.com/iss/engines/stock/markets/index/boards/SNDX/securities.json?iss.meta=off&iss.only=marketdata&marketdata.columns=SECID,CURRENTVALUE,LASTVALUE"),
+]
 
 
-def fetch_json(url: str) -> dict:
+def fetch_json(url: str, retries: int = 3, delay: float = 2.0) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     ctx = ssl._create_unverified_context()
-    with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    last_err = None
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception as err:
+            last_err = err
+            if attempt < retries - 1:
+                time.sleep(delay * (attempt + 1))
+    raise last_err
 
 
-def pick_price(last, current, prev):
-    for val in (last, current, prev):
+def pick_price(*vals):
+    for val in vals:
         if val is not None and val != "":
             return val
     return ""
@@ -44,7 +67,7 @@ def format_price_comma(val) -> str:
 def main():
     rows_map = {}
 
-    for board, url in SOURCES:
+    for board, url in BOARD_SOURCES:
         data = fetch_json(url)
         md_cols = data["marketdata"]["columns"]
         md_rows = data["marketdata"]["data"]
@@ -62,13 +85,27 @@ def main():
 
         for r in md_rows:
             secid = r[idx_md_sec]
-            if WATCHLIST and secid not in WATCHLIST:
+            if secid not in WATCHLIST:
                 continue
-            price = pick_price(
-                r[idx_last],
-                r[idx_cur],
-                prev_by_sec.get(secid),
-            )
+            price = pick_price(r[idx_last], r[idx_cur], prev_by_sec.get(secid))
+            price_str = format_price_comma(price)
+            if price_str != "":
+                rows_map[secid] = (secid, board, price_str)
+
+    for board, url in INDEX_ENDPOINTS:
+        data = fetch_json(url)
+        md_cols = data["marketdata"]["columns"]
+        md_rows = data["marketdata"]["data"]
+
+        idx_sec = md_cols.index("SECID")
+        idx_cur_val = md_cols.index("CURRENTVALUE")
+        idx_last_val = md_cols.index("LASTVALUE")
+
+        for r in md_rows:
+            secid = r[idx_sec]
+            if secid not in WATCHLIST:
+                continue
+            price = pick_price(r[idx_cur_val], r[idx_last_val])
             price_str = format_price_comma(price)
             if price_str != "":
                 rows_map[secid] = (secid, board, price_str)
