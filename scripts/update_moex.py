@@ -23,27 +23,30 @@ BOARD_SOURCES = [
     ("TQFD", "https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQFD/securities.json?iss.meta=off&iss.only=marketdata,securities&marketdata.columns=SECID,LAST,LCURRENTPRICE&securities.columns=SECID,PREVPRICE"),
 ]
 
-INDEX_SOURCES = [
-    ("SNDX", "https://iss.moex.com/iss/engines/stock/zcyc.json"),  # запасной не нужен, ниже основной индекс
-]
-
 INDEX_ENDPOINTS = [
     ("SNDX", "https://iss.moex.com/iss/engines/stock/markets/index/boards/SNDX/securities.json?iss.meta=off&iss.only=marketdata&marketdata.columns=SECID,CURRENTVALUE,LASTVALUE"),
 ]
 
 
-def fetch_json(url: str, retries: int = 3, delay: float = 2.0) -> dict:
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+def fetch_json(url: str, retries: int = 5, delay: float = 3.0) -> dict:
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Accept": "application/json",
+        "Connection": "close",
+    }
     ctx = ssl._create_unverified_context()
     last_err = None
-    for attempt in range(retries):
+    for attempt in range(1, retries + 1):
         try:
-            with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=45, context=ctx) as resp:
+                raw = resp.read()
+                return json.loads(raw.decode("utf-8"))
         except Exception as err:
             last_err = err
-            if attempt < retries - 1:
-                time.sleep(delay * (attempt + 1))
+            print(f"[WARN] attempt {attempt}/{retries} failed for {url}: {err}")
+            if attempt < retries:
+                time.sleep(delay * attempt)
     raise last_err
 
 
@@ -68,7 +71,12 @@ def main():
     rows_map = {}
 
     for board, url in BOARD_SOURCES:
-        data = fetch_json(url)
+        try:
+            data = fetch_json(url)
+        except Exception as err:
+            print(f"[ERROR] skip board {board}: {err}")
+            continue
+
         md_cols = data["marketdata"]["columns"]
         md_rows = data["marketdata"]["data"]
         sec_cols = data["securities"]["columns"]
@@ -93,7 +101,12 @@ def main():
                 rows_map[secid] = (secid, board, price_str)
 
     for board, url in INDEX_ENDPOINTS:
-        data = fetch_json(url)
+        try:
+            data = fetch_json(url)
+        except Exception as err:
+            print(f"[ERROR] skip index {board}: {err}")
+            continue
+
         md_cols = data["marketdata"]["columns"]
         md_rows = data["marketdata"]["data"]
 
@@ -109,6 +122,13 @@ def main():
             price_str = format_price_comma(price)
             if price_str != "":
                 rows_map[secid] = (secid, board, price_str)
+
+    if not rows_map:
+        raise RuntimeError("No quotes fetched from MOEX ISS")
+
+    missing = sorted(WATCHLIST - set(rows_map.keys()))
+    if missing:
+        print(f"[INFO] Missing tickers: {', '.join(missing)}")
 
     out_abs = os.path.abspath(OUT_PATH)
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
